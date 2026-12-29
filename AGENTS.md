@@ -1,3 +1,7 @@
+# Instrucciones del proyecto
+
+Lee y aplica `.agents/rules/RULES.md` en todo trabajo. Para comportamiento consulta el spec vigente en `.agents/specs/` y el plan asociado en `docs/plans/`. Mantén separados los hechos implementados de lo planificado.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
