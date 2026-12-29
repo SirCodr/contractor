@@ -16,6 +16,9 @@ Permitir a una persona autenticar su cuenta Google, vincular documentos Google D
 - Navegación lateral fija en escritorio; en móvil abrir/cerrar mediante menú con navegación accesible y uso por teclado. Mantener contenido utilizable sin desbordamiento y estados vacíos reales.
 - Inicio, consentimiento denegado, permisos revocados, documentos inaccesibles, valores inválidos, errores y generación en curso cuentan con mensajes accionables. La sesión y datos sensibles no se exponen a otros usuarios ni a registros.
 
+- Cada acción asíncrona muestra su estado pendiente junto al control, evita envíos repetidos y comunica el resultado mediante un aviso accesible o un error junto al formulario. Guardar y generar muestran sus estados por separado. Los avisos de éxito y error se distinguen visualmente y se pueden cerrar.
+- Los avisos temporales se cierran automáticamente y permiten cierre manual. El tiempo se pausa mientras el aviso tiene el foco o el puntero encima.
+
 ## Verificación y trazabilidad
 
 Pruebas focalizadas de marcadores, permisos y aislamiento, generación sobre copia y errores; prueba de persistencia con base aislada, pruebas de componentes y navegación móvil y escritorio; prueba real con autorización y documento sintético cuando haya configuración y acceso. Ejecutar lint, pruebas y build; servir build con npm start y comprobarlo. No afirmar que la integración real funciona sin prueba real.

@@ -738,6 +738,121 @@ a:focus-visible {
   padding: 12px 15px;
   margin-bottom: 24px;
 }
+.feedback-toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: min(440px, calc(100vw - 32px));
+  margin: 0;
+  padding: 16px;
+  overflow: hidden;
+  border: 1px solid #a6dfbe;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #e2fbee, #ffffff 72%);
+  color: #185c39;
+  box-shadow:
+    0 12px 36px #173e3029,
+    0 2px 8px #173e3012;
+  animation: toast-enter 220ms ease-out;
+}
+.feedback-toast.error {
+  border-color: #f0b8b8;
+  background: linear-gradient(120deg, #ffe3e3, #ffffff 72%);
+  color: #942626;
+}
+.feedback-content {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.feedback-content strong {
+  font-size: 15px;
+}
+.feedback-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: #19784b;
+  color: white;
+  border-radius: 50%;
+  font-weight: 700;
+}
+.feedback-toast.error .feedback-icon {
+  background: #b12e36;
+}
+.feedback-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 3px;
+  background: currentColor;
+  opacity: 0.65;
+  transform-origin: left;
+  animation: toast-countdown linear forwards;
+}
+@keyframes toast-countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.feedback-toast .icon-button {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: inherit;
+}
+.action-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.action-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: action-spin 700ms linear infinite;
+}
+@keyframes action-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .feedback-toast,
+  .feedback-progress {
+    animation: none;
+  }
+  .action-spinner {
+    animation: none;
+  }
+}
+@media (max-width: 600px) {
+  .feedback-toast {
+    right: 16px;
+    bottom: 16px;
+  }
+}
 .welcome {
   padding: 48px;
   max-width: 640px;

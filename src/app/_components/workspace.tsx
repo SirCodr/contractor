@@ -74,6 +74,22 @@ function errorText(error: unknown): string {
     ? error.message
     : 'Ocurrió un error. Inténtalo de nuevo.'
 }
+function ActionLabel({
+  pending,
+  pendingText,
+  children,
+}: {
+  pending: boolean
+  pendingText: string
+  children: React.ReactNode
+}) {
+  return (
+    <span className="action-label">
+      {pending && <span className="action-spinner" aria-hidden="true" />}
+      {pending ? pendingText : children}
+    </span>
+  )
+}
 function markerLabel(key: string): string {
   return key
     .replaceAll('_', ' ')
@@ -141,12 +157,76 @@ export function Workspace() {
   const [newValue, setNewValue] = useState('')
   const [editing, setEditing] = useState<GlobalVariable | null>(null)
   const [formError, setFormError] = useState('')
-  const [message, setMessage] = useState('')
+  const [message, setMessageState] = useState('')
+  const [feedbackKind, setFeedbackKind] = useState<'success' | 'error'>(
+    'success',
+  )
+  const [feedbackVersion, setFeedbackVersion] = useState(0)
+  const [feedbackPaused, setFeedbackPaused] = useState(false)
   const [cleanupDocumentId, setCleanupDocumentId] = useState('')
+  const feedbackDuration = cleanupDocumentId
+    ? 12000
+    : feedbackKind === 'error'
+      ? 7000
+      : 4000
+  function setMessage(value: string, kind: 'success' | 'error' = 'success') {
+    setFeedbackKind(kind)
+    setFeedbackPaused(false)
+    setMessageState(value)
+    setFeedbackVersion((version) => version + 1)
+  }
+  useEffect(() => {
+    if (!message || feedbackPaused) return
+    const timer = window.setTimeout(() => {
+      setMessageState('')
+      setCleanupDocumentId('')
+    }, feedbackDuration)
+    return () => window.clearTimeout(timer)
+  }, [message, feedbackVersion, feedbackPaused, feedbackDuration])
   const disconnectDialog = useRef<HTMLDialogElement>(null)
   const mobileMenu = useRef<HTMLDialogElement>(null)
   const templateDialog = useRef<HTMLDialogElement>(null)
   const variableDialog = useRef<HTMLDialogElement>(null)
+  const signIn = useMutation({
+    mutationFn: async () => {
+      const result = await authClient.signIn.social({
+        provider: 'google',
+        callbackURL: '/',
+      })
+      if (result.error)
+        throw new Error(
+          result.error.message || 'No se pudo conectar con Google.',
+        )
+    },
+    onError: (error) => setMessage(errorText(error), 'error'),
+  })
+  const signOut = useMutation({
+    mutationFn: async () => {
+      const result = await authClient.signOut()
+      if (result.error)
+        throw new Error(result.error.message || 'No se pudo cerrar la sesión.')
+    },
+    onSuccess: () => {
+      queryClient.clear()
+      setPage('templates')
+      setMessage('Sesión cerrada.')
+    },
+    onError: (error) => setMessage(errorText(error), 'error'),
+  })
+  const linkDrive = useMutation({
+    mutationFn: async () => {
+      const result = await authClient.linkSocial({
+        provider: 'google',
+        scopes: ['https://www.googleapis.com/auth/drive.file'],
+        callbackURL: '/',
+      })
+      if (result.error)
+        throw new Error(
+          result.error.message || 'No se pudo autorizar Google Drive.',
+        )
+    },
+    onError: (error) => setFormError(errorText(error)),
+  })
 
   function navigate(next: Page) {
     setPage(next)
@@ -195,23 +275,34 @@ export function Workspace() {
     },
     onError: (error) => setFormError(errorText(error)),
   })
+  async function saveBindings() {
+    if (!template) throw new Error('Selecciona una plantilla.')
+    if (templateChanged)
+      throw new Error('Actualiza la plantilla antes de guardar.')
+    const bindings = Object.fromEntries(
+      template.markers.map((marker) => [
+        marker,
+        selectedGlobals[marker]
+          ? { scope: 'global', variableId: selectedGlobals[marker] }
+          : { scope: 'local', value: draft[marker] ?? '' },
+      ]),
+    )
+    await readJson(
+      '/api/templates/' + encodeURIComponent(template.id),
+      jsonRequest('PATCH', { bindings }),
+    )
+  }
+  const saveTemplate = useMutation({
+    mutationFn: saveBindings,
+    onSuccess: () => setMessage('Plantilla guardada.'),
+    onError: (error) => setMessage(errorText(error), 'error'),
+  })
   const generate = useMutation({
     mutationFn: async () => {
       if (!template) throw new Error('Selecciona una plantilla.')
       if (templateChanged)
         throw new Error('Actualiza la plantilla antes de generar el PDF.')
-      const bindings = Object.fromEntries(
-        template.markers.map((marker) => [
-          marker,
-          selectedGlobals[marker]
-            ? { scope: 'global', variableId: selectedGlobals[marker] }
-            : { scope: 'local', value: draft[marker] ?? '' },
-        ]),
-      )
-      await readJson(
-        `/api/templates/${encodeURIComponent(template.id)}`,
-        jsonRequest('PATCH', { bindings }),
-      )
+      await saveBindings()
       const response = await fetch(
         `/api/templates/${encodeURIComponent(template.id)}/pdf`,
         jsonRequest('POST', { values: draft }),
@@ -253,7 +344,7 @@ export function Workspace() {
       )
       queryClient.invalidateQueries({ queryKey: ['documents'] })
     },
-    onError: (error) => setMessage(errorText(error)),
+    onError: (error) => setMessage(errorText(error), 'error'),
   })
   function applyTemplate(item: Template) {
     setTemplate(item)
@@ -323,12 +414,11 @@ export function Workspace() {
         jsonRequest('POST', {}),
       ),
     onSuccess: ({ template: item }) => {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       applyTemplate(item)
       setTemplateChanged(false)
       setMessage('Plantilla actualizada. Revisa los valores antes de generar.')
     },
-    onError: (error) => setMessage(errorText(error)),
+    onError: (error) => setMessage(errorText(error), 'error'),
   })
   function selectGlobal(marker: string, variableId: string) {
     setSelectedGlobals((current) => ({ ...current, [marker]: variableId }))
@@ -459,17 +549,78 @@ export function Workspace() {
             <button
               className="text-button"
               type="button"
-              onClick={async () => {
-                await authClient.signOut()
-                queryClient.clear()
-                setPage('templates')
-              }}
+              disabled={signOut.isPending}
+              onClick={() => signOut.mutate()}
             >
-              Cerrar sesión
+              <ActionLabel
+                pending={signOut.isPending}
+                pendingText="Cerrando sesión…"
+              >
+                Cerrar sesión
+              </ActionLabel>
             </button>
           )}
         </header>
         <div className="content">
+          {message && (
+            <div
+              key={feedbackVersion}
+              className={'feedback feedback-toast ' + feedbackKind}
+              role={feedbackKind === 'error' ? 'alert' : 'status'}
+              onMouseEnter={() => setFeedbackPaused(true)}
+              onMouseLeave={() => setFeedbackPaused(false)}
+              onFocus={() => setFeedbackPaused(true)}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget))
+                  setFeedbackPaused(false)
+              }}
+            >
+              <span className="feedback-icon" aria-hidden="true">
+                {feedbackKind === 'error' ? '!' : '✓'}
+              </span>
+              <div className="feedback-content">
+                <strong>
+                  {feedbackKind === 'error'
+                    ? 'No se completó la acción'
+                    : 'Acción completada'}
+                </strong>
+                <span>{message}</span>
+                {cleanupDocumentId && (
+                  <>
+                    {' '}
+                    No se pudo eliminar la copia temporal.{' '}
+                    <a
+                      href={`https://docs.google.com/document/d/${encodeURIComponent(cleanupDocumentId)}/edit`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Abrir copia en Google Docs
+                    </a>{' '}
+                    para revisarla y eliminarla manualmente.
+                  </>
+                )}
+              </div>
+              <button
+                className="icon-button"
+                type="button"
+                aria-label="Cerrar aviso"
+                onClick={() => {
+                  setMessage('')
+                  setCleanupDocumentId('')
+                }}
+              >
+                ×
+              </button>
+              <span
+                className="feedback-progress"
+                aria-hidden="true"
+                style={{
+                  animationDuration: `${feedbackDuration}ms`,
+                  animationPlayState: feedbackPaused ? 'paused' : 'running',
+                }}
+              />
+            </div>
+          )}
           {!signedIn ? (
             <section className="welcome panel">
               <div className="welcome-icon" aria-hidden="true">
@@ -485,15 +636,15 @@ export function Workspace() {
                 <button
                   type="button"
                   className="button primary"
-                  disabled={sessionPending}
-                  onClick={() =>
-                    authClient.signIn.social({
-                      provider: 'google',
-                      callbackURL: '/',
-                    })
-                  }
+                  disabled={sessionPending || signIn.isPending}
+                  onClick={() => signIn.mutate()}
                 >
-                  Continuar con Google
+                  <ActionLabel
+                    pending={signIn.isPending}
+                    pendingText="Conectando con Google…"
+                  >
+                    Continuar con Google
+                  </ActionLabel>
                 </button>
               ) : availability.isPending ? (
                 <p>Cargando configuración…</p>
@@ -506,25 +657,6 @@ export function Workspace() {
             </section>
           ) : (
             <>
-              {message && (
-                <div className="feedback" role="status">
-                  {message}
-                  {cleanupDocumentId && (
-                    <>
-                      {' '}
-                      No se pudo eliminar la copia temporal.{' '}
-                      <a
-                        href={`https://docs.google.com/document/d/${encodeURIComponent(cleanupDocumentId)}/edit`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Abrir copia en Google Docs
-                      </a>{' '}
-                      para revisarla y eliminarla manualmente.
-                    </>
-                  )}
-                </div>
-              )}
               {page === 'templates' && (
                 <>
                   <div className="page-heading">
@@ -579,9 +711,15 @@ export function Workspace() {
                       <button
                         type="button"
                         className="button"
+                        disabled={templatesQuery.isFetching}
                         onClick={() => templatesQuery.refetch()}
                       >
-                        Reintentar
+                        <ActionLabel
+                          pending={templatesQuery.isFetching}
+                          pendingText="Cargando…"
+                        >
+                          Reintentar
+                        </ActionLabel>
                       </button>
                     </div>
                   ) : visible.length ? (
@@ -691,9 +829,15 @@ export function Workspace() {
                       <button
                         className="button"
                         type="button"
+                        disabled={variablesQuery.isFetching}
                         onClick={() => variablesQuery.refetch()}
                       >
-                        Reintentar
+                        <ActionLabel
+                          pending={variablesQuery.isFetching}
+                          pendingText="Cargando…"
+                        >
+                          Reintentar
+                        </ActionLabel>
                       </button>
                     </div>
                   ) : variables.length ? (
@@ -771,9 +915,15 @@ export function Workspace() {
                   <button
                     className="button"
                     type="button"
+                    disabled={documentsQuery.isFetching}
                     onClick={() => documentsQuery.refetch()}
                   >
-                    Reintentar
+                    <ActionLabel
+                      pending={documentsQuery.isFetching}
+                      pendingText="Cargando…"
+                    >
+                      Reintentar
+                    </ActionLabel>
                   </button>
                 </div>
               )}
@@ -893,9 +1043,12 @@ export function Workspace() {
                               disabled={refreshTemplate.isPending}
                               onClick={() => refreshTemplate.mutate()}
                             >
-                              {refreshTemplate.isPending
-                                ? 'Actualizando…'
-                                : 'Actualizar plantilla'}
+                              <ActionLabel
+                                pending={refreshTemplate.isPending}
+                                pendingText="Actualizando…"
+                              >
+                                Actualizar plantilla
+                              </ActionLabel>
                             </button>
                           </div>
                         )}
@@ -964,43 +1117,38 @@ export function Workspace() {
                           <button
                             className="button"
                             type="button"
-                            disabled={templateChanged}
-                            onClick={async () => {
-                              try {
-                                const bindings = Object.fromEntries(
-                                  template.markers.map((marker) => [
-                                    marker,
-                                    selectedGlobals[marker]
-                                      ? {
-                                          scope: 'global',
-                                          variableId: selectedGlobals[marker],
-                                        }
-                                      : {
-                                          scope: 'local',
-                                          value: draft[marker] ?? '',
-                                        },
-                                  ]),
-                                )
-                                await readJson(
-                                  `/api/templates/${template.id}`,
-                                  jsonRequest('PATCH', { bindings }),
-                                )
-                                setMessage('Plantilla guardada.')
-                              } catch (error) {
-                                setMessage(errorText(error))
-                              }
+                            disabled={
+                              templateChanged ||
+                              saveTemplate.isPending ||
+                              generate.isPending
+                            }
+                            onClick={() => {
+                              setMessage('')
+                              saveTemplate.mutate()
                             }}
                           >
-                            Guardar
+                            <ActionLabel
+                              pending={saveTemplate.isPending}
+                              pendingText="Guardando…"
+                            >
+                              Guardar
+                            </ActionLabel>
                           </button>
                           <button
                             className="button primary"
                             type="submit"
-                            disabled={generate.isPending || templateChanged}
+                            disabled={
+                              generate.isPending ||
+                              saveTemplate.isPending ||
+                              templateChanged
+                            }
                           >
-                            {generate.isPending
-                              ? 'Generando…'
-                              : 'Generar PDF →'}
+                            <ActionLabel
+                              pending={generate.isPending}
+                              pendingText="Generando…"
+                            >
+                              Generar PDF →
+                            </ActionLabel>
                           </button>
                         </div>
                       </form>
@@ -1056,7 +1204,12 @@ export function Workspace() {
             disabled={disconnect.isPending}
             onClick={() => disconnect.mutate()}
           >
-            {disconnect.isPending ? 'Desconectando…' : 'Desconectar'}
+            <ActionLabel
+              pending={disconnect.isPending}
+              pendingText="Desconectando…"
+            >
+              Desconectar
+            </ActionLabel>
           </button>
         </div>
         {disconnect.error && <p role="alert">{errorText(disconnect.error)}</p>}
@@ -1110,15 +1263,15 @@ export function Workspace() {
           <button
             type="button"
             className="text-button connect-drive"
-            onClick={() =>
-              authClient.linkSocial({
-                provider: 'google',
-                scopes: ['https://www.googleapis.com/auth/drive.file'],
-                callbackURL: '/',
-              })
-            }
+            disabled={linkDrive.isPending}
+            onClick={() => linkDrive.mutate()}
           >
-            Autorizar acceso a Google Drive
+            <ActionLabel
+              pending={linkDrive.isPending}
+              pendingText="Abriendo Google…"
+            >
+              Autorizar acceso a Google Drive
+            </ActionLabel>
           </button>
         )}
       </dialog>
@@ -1195,7 +1348,12 @@ export function Workspace() {
               type="submit"
               disabled={saveVariable.isPending}
             >
-              {saveVariable.isPending ? 'Guardando…' : 'Guardar variable'}
+              <ActionLabel
+                pending={saveVariable.isPending}
+                pendingText="Guardando…"
+              >
+                Guardar variable
+              </ActionLabel>
             </button>
           </div>
         </form>
@@ -1203,4 +1361,3 @@ export function Workspace() {
     </div>
   )
 }
-
